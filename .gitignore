@@ -1,0 +1,34 @@
+# Swift Package Manager
+.build/
+.swiftpm/
+Package.resolved
+
+# App build output
+build/
+dist/
+*.dSYM/
+
+# macOS junk
+.DS_Store
+._*
+
+# Xcode (if anyone opens this in Xcode later)
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+
+# Local env / secrets
+.env
+.env.local
+*.key
+secrets.json
+
+# IDE
+.vscode/
+.idea/
+.cursor/
+
+# Notarization scratch
+*.zip
+
+# User-local config (this lives in app's userData, but just in case)
+config.json

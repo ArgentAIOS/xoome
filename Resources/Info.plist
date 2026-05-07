@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleExecutable</key>
+    <string>XooMe</string>
+    <key>CFBundleIconFile</key>
+    <string>icon</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.jasonbrashear.xoome</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>XooMe</string>
+    <key>CFBundleDisplayName</key>
+    <string>XooMe</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>2.0.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.productivity</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>XooMe records your microphone to mix into live transcriptions.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>XooMe captures system audio (browser tabs, calls, any app) to transcribe meetings without external loopback drivers.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>XooMe connects to your Pendant over Bluetooth Low Energy to sync recorded audio for transcription.</string>
+    <key>NSBluetoothPeripheralUsageDescription</key>
+    <string>XooMe connects to your Pendant over Bluetooth Low Energy to sync recorded audio for transcription.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>XooMe doesn't use AppleEvents.</string>
+</dict>
+</plist>
