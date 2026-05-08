@@ -355,6 +355,80 @@ enum PendantWire {
         return nil
     }
 
+    // MARK: - Storage-mode Opus extraction (mirrors Omi's reference)
+
+    /// Strict storage-mode Opus extractor. Walks the canonical envelope per
+    /// the Omi Swift desktop client (`extractOpusFramesFromFlashPage` in
+    /// `LimitlessDeviceConnection.swift`):
+    ///
+    ///   RX payload
+    ///     → PendantStorageMessage (outer field 2 length-delim)
+    ///       → FlashPage (field 6 length-delim)
+    ///         → AudioChunk[] (repeated field 3 length-delim, tag 0x1a)
+    ///           → audio_payload (field 2 length-delim, tag 0x12)
+    ///             → raw Opus frame bytes (first byte = TOC)
+    ///
+    /// Real-time mode is shallower; if this returns empty, the caller
+    /// should fall back to the signature-driven `extractOpusFrames`.
+    ///
+    /// Reference: BasedHardware/omi `LimitlessDeviceConnection.swift`
+    /// (handleStorageBuffer + parseFlashPageInfo + extractOpusFramesFromFlashPage)
+    /// and the Dart equivalent in `app/lib/services/devices/limitless_connection.dart`.
+    static func extractOpusFromStorage(_ payload: Data) -> [Data] {
+        // Step 1: unwrap outer envelope → PendantStorageMessage body
+        guard let storageMsg = findFieldBytes(payload, tag: 2) else { return [] }
+        // Step 2: unwrap → FlashPage body
+        guard let flashPage = findFieldBytes(storageMsg, tag: 6) else { return [] }
+        // Step 3: walk FlashPage for repeated AudioChunk (tag 3 length-delim)
+        var frames: [Data] = []
+        var p = 0
+        while p < flashPage.count {
+            guard let key = readVarint(flashPage, &p) else { break }
+            let tag = key >> 3
+            let wire = key & 0x7
+            if tag == 3, wire == 2 {
+                guard let chunk = readBytes(flashPage, &p) else { break }
+                extractOpusFromAudioChunk(chunk, into: &frames)
+            } else {
+                if !skipField(flashPage, &p, wire: wire) { break }
+            }
+        }
+        return frames
+    }
+
+    /// Inside an AudioChunk: pull audio_payload (tag 2 length-delim).
+    /// Per Omi's reference the payload IS the raw Opus frame bytes.
+    /// In our captured wire format we sometimes see a further field-4
+    /// wrapper inside, so we accept either shape.
+    private static func extractOpusFromAudioChunk(_ chunk: Data, into frames: inout [Data]) {
+        var p = 0
+        while p < chunk.count {
+            guard let key = readVarint(chunk, &p) else { break }
+            let tag = key >> 3
+            let wire = key & 0x7
+            if tag == 2, wire == 2 {
+                guard let payload = readBytes(chunk, &p) else { break }
+                if let first = payload.first, isValidOpusTOC(first) {
+                    frames.append(payload)
+                } else if let inner = findFieldBytes(payload, tag: 4),
+                          let firstInner = inner.first,
+                          isValidOpusTOC(firstInner) {
+                    frames.append(inner)
+                }
+            } else {
+                if !skipField(chunk, &p, wire: wire) { break }
+            }
+        }
+    }
+
+    /// Strict TOC byte check — must match a known Opus mode the pendant
+    /// emits. Safer than a generic length-delimited heuristic which
+    /// generates false positives on inner protobuf tags that happen to
+    /// share a high bit pattern.
+    static func isValidOpusTOC(_ byte: UInt8) -> Bool {
+        return [0xB8, 0xB0, 0x78, 0xF0, 0xF8, 0x70].contains(byte)
+    }
+
     /// VAD recording boundary flags as set by the firmware. Walks the entire
     /// payload tree — `did_start_recording` (tag 8) and `did_stop_recording`
     /// (tag 9) appear inside AudioChunk wrappers, sometimes nested 3-4

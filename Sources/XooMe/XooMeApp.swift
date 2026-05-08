@@ -27,6 +27,13 @@ struct XooMeApp: App {
                 .frame(minWidth: 900, minHeight: 600)
                 .onAppear {
                     menuBar.install(appState: appState, pendant: pendant)
+                    // Honor the user's preference: only init BLE when explicitly enabled.
+                    if appState.config.pendantEnabled {
+                        pendant.enable()
+                    }
+                }
+                .onChange(of: appState.config.pendantEnabled) { _, enabled in
+                    if enabled { pendant.enable() } else { pendant.disable() }
                 }
         }
         .windowStyle(.titleBar)

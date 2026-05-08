@@ -72,6 +72,8 @@ struct AppConfig: Codable {
     var defaultFormat: String = "md"
     var defaultNumSpeakers: String = "auto"
     var autoSave: Bool = true
+    var pendantEnabled: Bool = false  // off by default — pendant is a secondary use case
+    var pendantAutoStreamRealtime: Bool = false  // even when enabled, only sync NAND on demand
 }
 
 enum CaptureMode: Equatable {

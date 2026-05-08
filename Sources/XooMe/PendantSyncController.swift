@@ -40,6 +40,7 @@ final class PendantSyncController: NSObject, ObservableObject {
     private var lastOpusAt: Date? = nil
     private var sessionTimeoutTask: Task<Void, Never>? = nil
     private var totalOpusFrames: Int = 0
+    private var loggedFirstFrameForSession: Bool = false
 
     init(pendant: PendantClient, appState: AppState) {
         self.pendant = pendant
@@ -51,14 +52,17 @@ final class PendantSyncController: NSObject, ObservableObject {
 
         pendant.onSessionReady = { [weak self] _, _ in
             guard let self else { return }
-            // Probe device first — gives us a known-shape response to decode.
+            // Always probe device status — cheap, gives us a known response.
             let status = PendantWire.encodeGetDeviceStatus()
-            scLog.info("→ GetDeviceStatus \(status.count, privacy: .public)B hex=\(status.map { String(format: "%02x", $0) }.joined(), privacy: .public)")
+            scLog.info("→ GetDeviceStatus \(status.count, privacy: .public)B")
             self.pendant.writeTX(status)
-            // Then enable real-time streaming.
-            let cmd = PendantWire.encodeDownloadFlashPages(batchMode: false, realTime: true)
-            scLog.info("→ EnableDataStream(realTime=1) \(cmd.count, privacy: .public)B hex=\(cmd.map { String(format: "%02x", $0) }.joined(), privacy: .public)")
-            self.pendant.writeTX(cmd)
+            // Real-time streaming is opt-in. By default the pendant just
+            // waits, the user clicks Sync now to drain NAND when ready.
+            if self.appState?.config.pendantAutoStreamRealtime == true {
+                let cmd = PendantWire.encodeDownloadFlashPages(batchMode: false, realTime: true)
+                scLog.info("→ EnableDataStream(realTime=1) \(cmd.count, privacy: .public)B")
+                self.pendant.writeTX(cmd)
+            }
         }
 
         pendant.onRxPayload = { [weak self] payload in
@@ -71,11 +75,31 @@ final class PendantSyncController: NSObject, ObservableObject {
     // MARK: - RX dispatch
 
     private func handleRxPayload(_ payload: Data) {
-        let opusFrames = PendantWire.extractOpusFrames(payload)
+        // Storage-mode strict path first (mirrors Omi's reference). Falls back
+        // to the signature-based walker for real-time mode where the
+        // wrapping is shallower.
+        let storageFrames = PendantWire.extractOpusFromStorage(payload)
+        let mode: String
+        let opusFrames: [Data]
+        if !storageFrames.isEmpty {
+            opusFrames = storageFrames
+            mode = "storage"
+        } else {
+            opusFrames = PendantWire.extractOpusFrames(payload)
+            mode = "realtime"
+        }
         let pageIndex = PendantWire.extractMaxPageIndex(payload)
         let flags = PendantWire.extractRecordingFlags(payload)
 
-        scLog.info("parsed: opus=\(opusFrames.count, privacy: .public) page_idx=\(pageIndex ?? 0, privacy: .public) start=\(flags.didStartRecording, privacy: .public) stop=\(flags.didStopRecording, privacy: .public)")
+        scLog.info("parsed[\(mode, privacy: .public)]: opus=\(opusFrames.count, privacy: .public) page_idx=\(pageIndex ?? 0, privacy: .public) start=\(flags.didStartRecording, privacy: .public) stop=\(flags.didStopRecording, privacy: .public)")
+
+        // First-frame hex dump per session — drop into Grok / a GitHub issue
+        // for byte-level diff against Omi's expected output.
+        if !opusFrames.isEmpty, !loggedFirstFrameForSession {
+            let head = opusFrames[0].prefix(64).map { String(format: "%02x", $0) }.joined(separator: " ")
+            scLog.info("first frame[\(mode, privacy: .public)] (\(opusFrames[0].count, privacy: .public) B): \(head, privacy: .public)")
+            loggedFirstFrameForSession = true
+        }
 
         // Firmware-driven boundaries take priority over the silence timeout.
         // did_start_recording: pendant just transitioned to RECORDING state.
@@ -165,6 +189,7 @@ final class PendantSyncController: NSObject, ObservableObject {
         liveStartedAt = now
         liveDurationSec = 0
         pcmAccumulator = []
+        loggedFirstFrameForSession = false  // re-enable hex dump for new session
 
         // Spin up file writer and Deepgram stream.
         let id = UUID()

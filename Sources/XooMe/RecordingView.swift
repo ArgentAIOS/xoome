@@ -1,4 +1,6 @@
 import SwiftUI
+import AppKit
+import CoreGraphics
 
 @MainActor
 final class RecordingController: ObservableObject {
@@ -32,6 +34,20 @@ final class RecordingController: ObservableObject {
     func start(apiKey: String) async {
         guard !apiKey.isEmpty else {
             statusMessage = "No Deepgram API key. Open Settings."
+            return
+        }
+
+        // Pre-flight: ScreenCaptureKit needs Screen Recording permission. macOS
+        // treats different bundle IDs as different apps, so a recent reinstall
+        // or rename revokes access — which manifests as "mic captures, system
+        // audio is silent". Catch this up-front instead of producing a broken
+        // recording.
+        if !CGPreflightScreenCaptureAccess() {
+            statusMessage = "Screen Recording permission needed for system audio. Open System Settings → Privacy & Security → Screen Recording, enable XooMe, then quit and relaunch."
+            _ = CGRequestScreenCaptureAccess()
+            if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                NSWorkspace.shared.open(url)
+            }
             return
         }
 

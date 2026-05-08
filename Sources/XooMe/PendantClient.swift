@@ -23,17 +23,54 @@ final class PendantClient: NSObject, ObservableObject {
     /// EnableDataStream / GetDeviceStatus / etc.
     var onSessionReady: ((CBPeripheral, CBCharacteristic) -> Void)?
 
-    private var central: CBCentralManager!
+    private var central: CBCentralManager?
     private var pendant: CBPeripheral?
     private var rxChar: CBCharacteristic?
     private var txChar: CBCharacteristic?
     private var batteryChar: CBCharacteristic?
 
     private let reassembler = OuterReassembler()
+    private(set) var isEnabled: Bool = false
 
     override init() {
         super.init()
-        central = CBCentralManager(delegate: self, queue: .main)
+        // Defer CBCentralManager creation until enable() is called. Without
+        // this, the BLE permission prompt fires for users who never wanted
+        // pendant integration.
+    }
+
+    /// Enable pendant integration: instantiates CBCentralManager (which
+    /// triggers the macOS BLE permission prompt on first call) and starts
+    /// scanning. Idempotent.
+    func enable() {
+        guard !isEnabled else { return }
+        isEnabled = true
+        if central == nil {
+            central = CBCentralManager(delegate: self, queue: .main)
+        } else if central?.state == .poweredOn {
+            startScan()
+        }
+        log("pendant enabled")
+    }
+
+    /// Disable pendant integration: disconnect, stop scanning, mark off.
+    /// We keep the CBCentralManager alive (can't really destroy it without
+    /// re-prompting permission) but stop using it.
+    func disable() {
+        guard isEnabled else { return }
+        isEnabled = false
+        central?.stopScan()
+        if let p = pendant {
+            central?.cancelPeripheralConnection(p)
+        }
+        pendant = nil
+        rxChar = nil
+        txChar = nil
+        batteryChar = nil
+        state = .off
+        rssi = nil
+        batteryPercent = nil
+        log("pendant disabled")
     }
 
     /// Send any encoded message to TX. Intended for SyncController.
@@ -46,6 +83,10 @@ final class PendantClient: NSObject, ObservableObject {
             log("writeTX: peripheral not connected (cb_state=\(peripheral.state.rawValue))")
             return
         }
+        guard isEnabled else {
+            log("writeTX: pendant disabled in settings")
+            return
+        }
         peripheral.writeValue(data, for: tx, type: .withResponse)
     }
 
@@ -55,14 +96,17 @@ final class PendantClient: NSObject, ObservableObject {
     }
 
     func startScan() {
-        guard central.state == .poweredOn else { log("BLE not ready: \(central.state.rawValue)"); return }
+        guard isEnabled else { return }
+        guard let central, central.state == .poweredOn else {
+            log("BLE not ready: \(central?.state.rawValue ?? -1)"); return
+        }
         state = .scanning
         log("scanning for \(PendantUUIDs.advertisedName)…")
         central.scanForPeripherals(withServices: [PendantUUIDs.service], options: nil)
     }
 
     func disconnect() {
-        if let p = pendant { central.cancelPeripheralConnection(p) }
+        if let p = pendant { central?.cancelPeripheralConnection(p) }
     }
 
     private func log(_ msg: String) {
@@ -123,7 +167,7 @@ extension PendantClient: CBCentralManagerDelegate {
             self.log("connect failed: \(error?.localizedDescription ?? "nil") — rescanning in 2s")
             self.state = .disconnected
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if self.state == .disconnected, self.central.state == .poweredOn {
+            if self.state == .disconnected, self.isEnabled, self.central?.state == .poweredOn {
                 self.startScan()
             }
         }
@@ -136,7 +180,7 @@ extension PendantClient: CBCentralManagerDelegate {
             self.state = .disconnected
             self.pendant = nil; self.rxChar = nil; self.txChar = nil; self.batteryChar = nil
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if self.state == .disconnected, self.central.state == .poweredOn {
+            if self.state == .disconnected, self.isEnabled, self.central?.state == .poweredOn {
                 self.startScan()
             }
         }

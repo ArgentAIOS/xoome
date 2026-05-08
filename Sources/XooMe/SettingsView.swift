@@ -50,6 +50,21 @@ struct SettingsView: View {
                         }
                     }
 
+                    section("Pendant (optional)") {
+                        Toggle("Enable Limitless / Omi Pendant integration",
+                               isOn: $appState.config.pendantEnabled)
+                        Text("Off by default. When enabled, XooMe asks for Bluetooth permission and connects to the pendant in range. Pendant recordings appear in the Lifelog (separate from regular Transcripts).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        if appState.config.pendantEnabled {
+                            Toggle("Auto-stream real-time audio when pendant is connected",
+                                   isOn: $appState.config.pendantAutoStreamRealtime)
+                            Text("Off recommended. Real-time streaming over BLE is for debugging — when you're at your Mac, the system audio + mic capture above is the better experience. Leave off and use Sync now to drain stored recordings.")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
                     section("Defaults") {
                         Picker("Default format", selection: $appState.config.defaultFormat) {
                             Text("Markdown").tag("md")
