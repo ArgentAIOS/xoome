@@ -18,6 +18,14 @@ final class RecordingController: ObservableObject {
     @Published var systemGain: Float = 1.0
     @Published var micGain: Float = 1.0
 
+    /// Picker model: what the system-audio channel captures.
+    enum SystemChoice: Hashable {
+        case wholeSystem
+        case application(bundleId: String, name: String)
+    }
+    @Published var systemChoice: SystemChoice = .wholeSystem
+    @Published var availableApps: [RunningApp] = []
+
     private var capture: AudioCapture?
     private var stream: DeepgramStream?
     private var startedAt: Date?
@@ -28,6 +36,18 @@ final class RecordingController: ObservableObject {
         inputDevices = AudioDevices.listInputs()
         if selectedMicUID == nil {
             selectedMicUID = inputDevices.first(where: \.isDefault)?.id ?? inputDevices.first?.id
+        }
+    }
+
+    func refreshApps() async {
+        let apps = await AppSources.list()
+        await MainActor.run { self.availableApps = apps }
+    }
+
+    var systemChoiceLabel: String {
+        switch systemChoice {
+        case .wholeSystem: return "Whole system audio"
+        case .application(_, let name): return name
         }
     }
 
@@ -98,9 +118,18 @@ final class RecordingController: ObservableObject {
             try dg.open(apiKey: apiKey)
             statusMessage = "Connected to Deepgram"
 
-            let mode: AudioCapture.Mode = includeMic
-                ? .mixed(micUID: selectedMicUID)
-                : .systemOnly
+            let mode: AudioCapture.Mode
+            switch systemChoice {
+            case .wholeSystem:
+                mode = includeMic
+                    ? .mixed(micUID: selectedMicUID)
+                    : .systemOnly
+            case .application(let bundleId, _):
+                mode = .applicationFiltered(
+                    bundleId: bundleId,
+                    micUID: includeMic ? selectedMicUID : nil
+                )
+            }
             try await cap.start(mode: mode, recordToFile: outURL)
 
             self.capture = cap
@@ -216,6 +245,7 @@ struct RecordingView: View {
         .padding(24)
         .onAppear {
             controller.refreshDevices()
+            Task { await controller.refreshApps() }
         }
         .onReceive(NotificationCenter.default.publisher(for: .transcriptSaved)) { note in
             appState.reloadList()
@@ -227,15 +257,17 @@ struct RecordingView: View {
 
     private var sourceCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center) {
+            HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("SYSTEM AUDIO").font(.caption).foregroundStyle(.secondary)
-                    Text("Captured natively via ScreenCaptureKit (no BlackHole needed).")
+                    Text("SYSTEM AUDIO SOURCE").font(.caption).foregroundStyle(.secondary)
+                    sourcePickerMenu
+                    Text(sourceHelpText)
                         .font(.caption2).foregroundStyle(.secondary)
                 }
                 Spacer()
                 LevelBar(value: controller.systemLevel)
                     .frame(width: 220)
+                    .padding(.top, 18)
             }
             HStack {
                 Text("Volume").font(.caption).foregroundStyle(.secondary)
@@ -284,6 +316,69 @@ struct RecordingView: View {
         }
         .padding(16)
         .background(.background.tertiary, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private var sourcePickerMenu: some View {
+        Menu {
+            Button {
+                controller.systemChoice = .wholeSystem
+            } label: {
+                Label("Whole system audio", systemImage: "speaker.wave.3.fill")
+            }
+            if !controller.availableApps.isEmpty {
+                Section("Running Applications") {
+                    ForEach(controller.availableApps) { app in
+                        Button {
+                            controller.systemChoice = .application(
+                                bundleId: app.bundleIdentifier,
+                                name: app.displayName)
+                        } label: {
+                            if let icon = app.icon {
+                                Label {
+                                    Text(app.displayName)
+                                } icon: {
+                                    Image(nsImage: icon)
+                                }
+                            } else {
+                                Label(app.displayName, systemImage: "app")
+                            }
+                        }
+                    }
+                }
+            }
+        } label: {
+            HStack(spacing: 6) {
+                if case .application(_, let name) = controller.systemChoice,
+                   let app = controller.availableApps.first(where: { $0.displayName == name }),
+                   let icon = app.icon {
+                    Image(nsImage: icon)
+                        .resizable().frame(width: 16, height: 16)
+                } else {
+                    Image(systemName: "speaker.wave.3.fill")
+                        .foregroundStyle(.secondary)
+                }
+                Text(controller.systemChoiceLabel)
+                    .lineLimit(1)
+                Spacer()
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 6))
+            .frame(width: 320, alignment: .leading)
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+    }
+
+    private var sourceHelpText: String {
+        switch controller.systemChoice {
+        case .wholeSystem:
+            return "Captured natively via ScreenCaptureKit (no BlackHole needed)."
+        case .application:
+            return "Captures audio only from this app — silent for everything else."
+        }
     }
 
     private var controlsBar: some View {

@@ -6,6 +6,9 @@ struct DetailView: View {
     @EnvironmentObject var appState: AppState
     @State var record: TranscriptRecord
     @State private var tab: Tab = .transcript
+    @State private var generatingNotes = false
+    @State private var generatingSummary = false
+    @State private var generatingActions = false
 
     enum Tab: String, CaseIterable, Hashable {
         case transcript = "Transcript"
@@ -85,6 +88,7 @@ struct DetailView: View {
                 Button("Copy transcript") { copyTranscript() }
                 Spacer()
             }
+            generateBar
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(record.paragraphs) { p in
@@ -106,6 +110,66 @@ struct DetailView: View {
         }
     }
 
+    private var generateBar: some View {
+        let aiDisabled = appState.config.anthropicApiKey.isEmpty &&
+            appState.config.customEndpoint.isEmpty
+        return HStack(spacing: 8) {
+            generateButton(
+                title: "Generate Notes",
+                systemImage: "doc.text",
+                running: generatingNotes,
+                done: record.notesGeneratedAt != nil
+            ) {
+                tab = .notes
+                Task { await generateNotes() }
+            }
+            generateButton(
+                title: "Generate Summary",
+                systemImage: "text.alignleft",
+                running: generatingSummary,
+                done: record.summaryMarkdown != nil
+            ) {
+                tab = .summary
+                Task { await generateSummary() }
+            }
+            generateButton(
+                title: "Generate Action Items",
+                systemImage: "checklist",
+                running: generatingActions,
+                done: record.actionItems != nil
+            ) {
+                tab = .actions
+                Task { await generateActions() }
+            }
+            Spacer()
+            if aiDisabled {
+                Text("Add an AI key in Settings")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .disabled(aiDisabled)
+    }
+
+    @ViewBuilder
+    private func generateButton(title: String,
+                                systemImage: String,
+                                running: Bool,
+                                done: Bool,
+                                action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                if running {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: done ? "arrow.clockwise" : systemImage)
+                }
+                Text(running ? "Working…" : (done ? "Re-\(title.lowercased())" : title))
+            }
+        }
+        .buttonStyle(.bordered)
+        .disabled(running)
+    }
+
     private func speakerName(for s: Int) -> String {
         record.speakerNames[String(s)] ?? "Speaker \(s)"
     }
@@ -125,8 +189,22 @@ struct DetailView: View {
 
     private var notesTab: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Free-form notes (auto-saved).")
-                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                if let model = record.notesModel, record.notesGeneratedAt != nil {
+                    Text("AI-generated · \(model) · editable")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Free-form notes (auto-saved). Click \"Generate Notes\" on the Transcript tab to draft from the audio.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if generatingNotes {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Generating…").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
             TextEditor(text: $record.notes)
                 .font(.body)
                 .frame(minHeight: 360)
@@ -162,6 +240,8 @@ struct DetailView: View {
     }
 
     private func generateSummary() async {
+        generatingSummary = true
+        defer { generatingSummary = false }
         do {
             let result = try await AnthropicAI.shared.summarize(
                 config: appState.config,
@@ -174,6 +254,24 @@ struct DetailView: View {
             persist()
         } catch {
             record.summaryMarkdown = "Error: \(error.localizedDescription)"
+        }
+    }
+
+    private func generateNotes() async {
+        generatingNotes = true
+        defer { generatingNotes = false }
+        do {
+            let result = try await AnthropicAI.shared.notes(
+                config: appState.config,
+                paragraphs: record.paragraphs,
+                speakerNames: record.speakerNames
+            )
+            record.notes = result.markdown
+            record.notesModel = result.model
+            record.notesGeneratedAt = result.generatedAt
+            persist()
+        } catch {
+            record.notes = "Error generating notes: \(error.localizedDescription)\n\n" + record.notes
         }
     }
 
@@ -234,6 +332,8 @@ struct DetailView: View {
     }
 
     private func generateActions() async {
+        generatingActions = true
+        defer { generatingActions = false }
         do {
             let result = try await AnthropicAI.shared.actionItems(
                 config: appState.config,

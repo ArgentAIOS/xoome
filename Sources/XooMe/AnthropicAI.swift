@@ -41,6 +41,16 @@ final class AnthropicAI {
                              model: model, generatedAt: Date())
     }
 
+    func notes(config: AppConfig,
+               paragraphs: [Paragraph],
+               speakerNames: [String: String]) async throws -> SummaryResult {
+        let transcript = renderTranscript(paragraphs, names: speakerNames)
+        let user = "Transcript:\n\n\(transcript)"
+        let (text, model) = try await call(config: config, system: Self.notesSystem, user: user, maxTokens: 2048)
+        return SummaryResult(markdown: text.trimmingCharacters(in: .whitespacesAndNewlines),
+                             model: model, generatedAt: Date())
+    }
+
     func actionItems(config: AppConfig,
                      paragraphs: [Paragraph],
                      speakerNames: [String: String]) async throws -> ActionItemsResult {
@@ -209,6 +219,27 @@ Bulleted list of decisions made. Use "(none)" if there were no decisions.
 2-4 short verbatim quotes attributed by speaker name.
 
 Output Markdown only — no preamble.
+"""
+
+    private static let notesSystem = """
+You produce concise meeting notes from a transcript. Distinct from a summary — notes are skimmable bullets capturing what was actually said.
+
+Format in Markdown:
+
+## Discussed
+- 4–8 bullet points of substance, written in the past tense ("Jason proposed X", "Rob raised concerns about Y"). Use real names from the transcript when speakers are identified.
+- Sub-bullets for specific quotes or numbers worth preserving.
+
+## Decisions
+- Bullet points of decisions made. Use "(none)" if no decisions.
+
+## Open questions
+- Things raised but not resolved. Use "(none)" if nothing.
+
+## Next steps
+- Concrete actions someone said they would do, with the owner's name. Use "(none)" if nothing.
+
+Notes should let someone who didn't attend skim the meeting in 60 seconds. Be specific. Don't pad.
 """
 
     private static let actionsSystem = """

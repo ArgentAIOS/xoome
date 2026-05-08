@@ -38,6 +38,10 @@ final class AudioCapture: NSObject, SCStreamDelegate, SCStreamOutput {
     enum Mode {
         case systemOnly
         case mixed(micUID: String?)
+        /// Capture audio from one specific app via SCContentFilter's
+        /// includingApplications: filter. `bundleId` matches a running
+        /// SCRunningApplication. `micUID` mixes a mic input on top.
+        case applicationFiltered(bundleId: String, micUID: String?)
     }
 
     func start(mode: Mode, recordToFile: URL?) async throws {
@@ -47,12 +51,26 @@ final class AudioCapture: NSObject, SCStreamDelegate, SCStreamOutput {
             throw NSError(domain: "XooMe", code: 1, userInfo: [NSLocalizedDescriptionKey: "No display available for capture"])
         }
 
-        // Filter that captures audio from all on-screen apps (we ignore video).
-        let excluded: [SCRunningApplication] = []
-        let excludedWindows: [SCWindow] = []
-        let filter = SCContentFilter(display: display,
+        let filter: SCContentFilter
+        switch mode {
+        case .applicationFiltered(let bundleId, _):
+            guard let app = content.applications.first(where: { $0.bundleIdentifier == bundleId }) else {
+                throw NSError(domain: "XooMe", code: 2, userInfo: [
+                    NSLocalizedDescriptionKey: "Application '\(bundleId)' not running or not capturable. Open it and try again."
+                ])
+            }
+            // Capture audio only from this app — system + other apps are silent.
+            filter = SCContentFilter(display: display,
+                                     including: [app],
+                                     exceptingWindows: [])
+        case .systemOnly, .mixed:
+            // Capture audio from all on-screen apps (we ignore video).
+            let excluded: [SCRunningApplication] = []
+            let excludedWindows: [SCWindow] = []
+            filter = SCContentFilter(display: display,
                                      excludingApplications: excluded,
                                      exceptingWindows: excludedWindows)
+        }
 
         let cfg = SCStreamConfiguration()
         cfg.capturesAudio = true
@@ -73,8 +91,15 @@ final class AudioCapture: NSObject, SCStreamDelegate, SCStreamOutput {
         self.stream = stream
 
         // 2. Mic side (if requested)
-        if case .mixed(let micUID) = mode {
+        switch mode {
+        case .mixed(let micUID):
             try setupMic(uid: micUID)
+        case .applicationFiltered(_, let micUID):
+            if let micUID, !micUID.isEmpty {
+                try setupMic(uid: micUID)
+            }
+        case .systemOnly:
+            break
         }
 
         // 3. File writer

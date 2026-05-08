@@ -35,6 +35,8 @@ struct TranscriptRecord: Codable, Identifiable, Hashable {
     var paragraphs: [Paragraph] = []
     var speakerNames: [String: String] = [:]
     var notes: String = ""
+    var notesModel: String?
+    var notesGeneratedAt: Date?
     var summaryMarkdown: String?
     var summaryModel: String?
     var summaryGeneratedAt: Date?
